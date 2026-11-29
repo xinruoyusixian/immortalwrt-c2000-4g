@@ -1,0 +1,98 @@
+# ImmortalWrt for 鲲鹏 C2000 4G 版
+
+基于 [ImmortalWrt v25.12](https://github.com/immortalwrt/immortalwrt) 的定制固件，
+通过 GitHub Actions 在线编译，刷机后**插卡即用**，无需手工配置 4G。
+
+## 设备信息
+
+- **真实硬件**：鲲鹏 C2000 4G 版（MT7620A / ramips-mt7620 / mipsel_24kc，单核 128MB RAM，16MB Flash）
+- **4G 模块**：美格 SLM750（USB QMI，`/dev/cdc-wdm0` + `wwan0` + ttyUSB0~3）
+- **固件 profile**：`lenovo_newifi-y1`（C2000 与 Lenovo Y1 硬件同源）
+- **设备树里的 "Lenovo Y1" 只是固件标识**，不是真实型号
+
+## 功能特性
+
+- ✅ 基础硬件全部驱动（WiFi 双频、LAN/WAN）
+- ✅ 4G 插卡自动识别拨号（QMI，APN `3gnet`，IPv4+IPv6 双栈）
+- ✅ 挂载点（block-mount）+ SD 卡槽支持
+- ✅ TTYD 网页终端
+- ✅ FileManager 文件管理
+- ✅ Argon 主题（中文）
+- ✅ 短信收发（sms-tool-js）
+- ✅ ZRAM 内存压缩
+
+## 目录结构
+
+```
+.
+├── .github/workflows/build.yml     # GitHub Actions 云编译流程
+├── configs/
+│   └── c2000-4g.seed.config        # 编译配置种子（包选择）
+└── files/etc/config/               # 预置 UCI 配置（刷机即用）
+    ├── network                     # 4G / VLAN / WAN-LAN 端口映射
+    ├── firewall                    # 4G 已加入 wan 区
+    ├── wireless                    # SSID=ImmortalWrt 双频
+    ├── system                      # 时区 CST-8 + NTP
+    └── dhcp                        # dnsmasq
+```
+
+## 使用方法
+
+### 1. 创建仓库并推送
+
+本仓库内容由 WorkBuddy 生成在本地 `c2000-4g-builder/` 目录。首次使用：
+
+```bash
+# 在 GitHub 网页新建一个空仓库（例如 immortalwrt-c2000-4g），然后：
+cd c2000-4g-builder
+git init
+git add .
+git commit -m "Initial C2000 4G firmware builder"
+git branch -M main
+git remote add origin https://github.com/<你的账号>/immortalwrt-c2000-4g.git
+git push -u origin main
+```
+
+### 2. 触发编译
+
+推送后 Actions 自动编译；也可在 Actions 页面手动点 **Run workflow**。
+
+编译约需 30-90 分钟（取决于 GitHub  runner）。完成后在 Actions 运行页底部
+**Artifacts** 下载 `immortalwrt-c2000-4g-<编号>`。
+
+### 3. 刷机
+
+1. 先备份当前配置：`sysupgrade -b /tmp/backup.tar.gz` 并下载
+2. 在 Breed/U-Boot 里刷入 `*-squashfs-factory.bin`；
+   若已是 ImmortalWrt 可用 `*-squashfs-sysupgrade.bin`
+3. 首次建议**不保留配置**刷入（预置配置已在固件里）
+
+### 4. 验证
+
+```bash
+ifstatus 4G | grep '"up"'          # 应为 true
+ip route | grep default            # 应 via wwan0
+ip -6 route | grep default         # 应 via wwan0
+```
+
+LuCI 里确认：4G 接口已连接、短信插件可用、TTYD/FileManager 正常、Argon 主题生效。
+
+## ⚠️ 端口映射（重要）
+
+Y1 固件 DTS 里 `mediatek,portmap = "llllw"`（4LAN+1WAN），但 C2000 只有 1LAN+1WAN，
+物理端口与固件编号不一致。当前 `files/etc/config/network` 里的 VLAN ports 需要按实机插拔确认：
+
+```bash
+# 在路由器上，一次只插一根网线，看哪个 Port 变 link:up
+swconfig dev switch0 show | grep -E 'Port [0-9]|link:'
+# 然后修改 files/etc/config/network 里 VLAN1/VLAN2 的 ports，重新编译
+```
+
+已知：Port 0 = LAN（接电脑拿到 192.168.5.173），Port 4 = 固件认定的 WAN（实测 down）。
+
+## 相关链接
+
+- ImmortalWrt 主线：https://github.com/immortalwrt/immortalwrt （v25.12）
+- Firmware Selector（不编译的备选）：https://firmware-selector.immortalwrt.org/
+- WWAN 包：https://github.com/immortalwrt/wwan-packages
+- 恩山 C2000 4G 原帖：https://www.right.com.cn/forum/thread-8471848-1-12.html
