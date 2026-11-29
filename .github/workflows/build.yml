@@ -13,7 +13,6 @@ env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
   REPO_BRANCH: openwrt-25.12
   TARGET: ramips/mt7620
-  PROFILE: lenovo_newifi-y1
 
 jobs:
   build:
@@ -35,23 +34,37 @@ jobs:
           cd openwrt
           echo "SRC_DIR=$(pwd)" >> $GITHUB_ENV
 
+      - name: Update & install feeds (含短信插件第三方源)
+        run: |
+          cd openwrt
+          # 官方 feeds
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          # 短信插件（4IceG，用户当前固件里的 luci-app-sms-tool-js 就来自这里）
+          git clone --depth 1 https://github.com/4IceG/luci-app-sms-tool-js.git package/luci-app-sms-tool-js
+          # sms-tool 本体（OpenWrt 23.05+ 已内置，若不在则补 clone）
+          if [ ! -d package/network/utils/sms-tool ]; then
+            git clone --depth 1 https://github.com/4IceG/sms-tool.git package/sms-tool 2>/dev/null || true
+          fi
+          echo "===== feeds OK ====="
+          ls package/luci-app-sms-tool-js 2>/dev/null | head
+
       - name: Apply seed config
         run: |
           cd openwrt
           cp ../configs/c2000-4g.seed.config seed.config
           make defconfig
-          # 叠加我们的种子配置：把 seed 里 =y 的项写进 .config
+          # 叠加种子配置
           while IFS= read -r line; do
             case "$line" in
               CONFIG_*=y) echo "$line" >> .config ;;
               "# CONFIG_"*" is not set") echo "$line" >> .config ;;
             esac
           done < seed.config
-          # 去重（保留最后一次出现）
           awk '!seen[$0]++' .config > .config.tmp && mv .config.tmp .config
           make defconfig
-          echo "===== 关键配置校验 ====="
-          grep -E 'CONFIG_TARGET_ramips_mt7620_DEVICE_lenovo_newifi-y1|CONFIG_PACKAGE_(uqmi|luci-proto-qmi|zram-swap|luci-app-filemanager|luci-app-ttyd|luci-app-sms-tool-js|luci-theme-argon)' .config || true
+          echo "===== 关键配置校验（应全部存在） ====="
+          grep -E 'CONFIG_TARGET_ramips_mt7620_DEVICE_lenovo_newifi-y1|CONFIG_PACKAGE_(uqmi|luci-proto-qmi|zram-swap|luci-app-filemanager|luci-app-ttyd|luci-app-sms-tool-js|luci-theme-argon|luci)=' .config || true
 
       - name: Apply prebuilt files (UCI config)
         run: |
@@ -65,8 +78,8 @@ jobs:
           cd openwrt
           make -j$(nproc) 2>&1 | tee build.log
           if [ ${PIPESTATUS[0]} -ne 0 ]; then
-            echo "BUILD FAILED - tail of log:"
-            tail -80 build.log
+            echo "===== BUILD FAILED - 详细错误（V=s 单线程重编最后 200 行） ====="
+            make -j1 V=s 2>&1 | tail -200
             exit 1
           fi
 
