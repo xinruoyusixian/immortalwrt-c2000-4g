@@ -1,6 +1,6 @@
 # ImmortalWrt for 鲲鹏 C2000 4G 版
 
-基于 [ImmortalWrt v25.12](https://github.com/immortalwrt/immortalwrt) 的定制固件，
+基于 [ImmortalWrt openwrt-25.12](https://github.com/immortalwrt/immortalwrt) 的定制固件，
 通过 GitHub Actions 在线编译，刷机后**插卡即用**，无需手工配置 4G。
 
 ## 设备信息
