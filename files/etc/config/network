@@ -1,0 +1,61 @@
+
+config interface 'loopback'
+	option device 'lo'
+	option proto 'static'
+	list ipaddr '127.0.0.1/8'
+
+config globals 'globals'
+	option dhcp_default_duid '000475defbc477d9498595709031bfafd79d'
+	option ula_prefix 'fd82:b34:d272::/48'
+	option packet_steering '1'
+
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'eth0.1'
+
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ip6assign '60'
+	list ipaddr '192.168.5.1/24'
+	option multipath 'off'
+
+config device
+	option name 'eth0.2'
+	option macaddr '00:0c:43:76:20:66'
+
+config interface 'wan'
+	option device 'eth0.2'
+	option proto 'dhcp'
+
+config interface 'wan6'
+	option device 'eth0.2'
+	option proto 'dhcpv6'
+
+config switch
+	option name 'switch0'
+	option reset '1'
+	option enable_vlan '1'
+
+config switch_vlan
+	option device 'switch0'
+	option vlan '1'
+	option ports '0 1 6t'
+
+config switch_vlan
+	option device 'switch0'
+	option vlan '2'
+	option ports '4 6t'
+
+config interface '4G'
+	option proto 'qmi'
+	option device '/dev/cdc-wdm0'
+	option apn '3gnet'
+	option auth 'none'
+	option pdptype 'ipv4v6'
+	option multipath 'off'
+
+config interface 'wwan'
+	option proto 'dhcp'
+
