@@ -1,0 +1,42 @@
+
+config system
+	option hostname 'ImmortalWrt'
+	option timezone 'CST-8'
+	option zonename 'Asia/Shanghai'
+	option ttylogin '0'
+	option log_size '128'
+	option urandom_seed '0'
+
+config timeserver 'ntp'
+	option enabled '1'
+	option enable_server '0'
+	list server 'ntp.tencent.com'
+	list server 'ntp1.aliyun.com'
+	list server 'ntp.ntsc.ac.cn'
+	list server 'cn.ntp.org.cn'
+
+config led 'led_wifi'
+	option name 'WIFI'
+	option sysfs 'blue:wifi'
+	option trigger 'netdev'
+	option mode 'link tx rx'
+	option dev 'wlan1'
+
+config led 'led_wifi5g'
+	option name 'WIFI5G'
+	option sysfs 'blue:wifi5g'
+	option trigger 'netdev'
+	option mode 'link tx rx'
+	option dev 'wlan0'
+
+config led 'led_lan'
+	option name 'LAN'
+	option sysfs 'blue:lan'
+	option trigger 'switch0'
+	option port_mask '0x03'
+
+config imm_init
+	option lang '1'
+	option system_chn '1'
+	option apk_mirror 'https://mirrors.vsean.net/openwrt'
+
