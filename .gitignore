@@ -1,0 +1,7 @@
+# Local build artifacts
+openwrt/
+artifacts/
+*.bin
+*.tar.gz
+build.log
+.DS_Store
