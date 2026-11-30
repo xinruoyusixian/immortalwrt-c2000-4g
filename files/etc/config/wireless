@@ -35,19 +35,7 @@ config wifi-iface 'default_radio1'
 	option encryption 'none'
 	option disabled '0'
 
-config wifi-iface 'wifinet2'
-	option device 'radio1'
-	option mode 'sta'
-	option network 'wwan'
-	option ssid 'TP-LINK_1719'
-	option encryption 'psk2'
-	option key '123456789'
-
-config wifi-iface 'wifinet3'
-	option device 'radio0'
-	option mode 'sta'
-	option network 'wwan'
-	option ssid 'PDCN'
-	option encryption 'psk2'
-	option key '1234567788'
+# 注意：不要加 WiFi STA（Client/中继）接口。
+# C2000 的上行是 WAN 口（eth0.1）和 4G QMI，STA 中继会与 br-lan 桥接造成环路/广播风暴，
+# 且旧配置里的 TP-LINK_1719 / PDCN 是前任设备的遗留 SSID，已删除。
 
