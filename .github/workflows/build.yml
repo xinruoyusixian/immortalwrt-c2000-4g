@@ -17,6 +17,12 @@ env:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # A: 仅修复引脚组冲突（卡座带 CD 或控制器可自动检测）
+        # B: 额外加 broken-cd（卡座无 CD 引脚，靠 MMC 轮询检测）
+        variant: [A, B]
     steps:
       - name: Checkout builder repo
         uses: actions/checkout@v4
@@ -26,7 +32,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential clang flex bison g++ gawk \
             gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
-            python3 rsync unzip zlib1g-dev file wget curl xz-utils
+            python3 rsync unzip zlib1g-dev file wget curl xz-utils device-tree-compiler
 
       - name: Clone ImmortalWrt source
         run: |
@@ -34,34 +40,66 @@ jobs:
           cd openwrt
           echo "SRC_DIR=$(pwd)" >> $GITHUB_ENV
 
-      - name: Enable SD card (MT7620 MMC / sdhci)
+      - name: Fix SD card (MT7620 MMC pinctrl conflict)
         run: |
           cd openwrt
-          # C2000 的 SD 槽走 MT7620 板载 MMC 控制器 (mmc@10130000)，
-          # 主线 y1 DTS 里该节点是 disabled。追加 &sdhci 引用将其启用。
           DTS=target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dts
-          if grep -q '&sdhci' "$DTS"; then
-            echo "sdhci already enabled in $DTS"
-          else
-            cat >> "$DTS" <<'EOF'
+          DTSI=target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dtsi
+          SOC=target/linux/ramips/dts/mt7620a.dtsi
 
-          &sdhci {
-          	status = "okay";
-          };
-          EOF
-            echo "===== enabled sdhci in $DTS ====="
-            tail -6 "$DTS"
+          echo "===== 原始 state_default ====="
+          grep -n -A5 '&state_default' "$DTSI"
+
+          # ---- 根因修复：把 nd_sd 从 state_default 的 gpio groups 中删除 ----
+          # 实机 dmesg: "pin io45 already requested by pinctrl; cannot claim for 10130000.mmc"
+          # Y1 板级 dtsi 把 nd_sd 组以 gpio 功能独占，导致 mmc@10130000 申请
+          # pinctrl-0 = <&sdhci_pins> (function="sd") 时冲突，驱动 probe 失败。
+          # 删掉后该组由 SD 控制器独占。
+          sed -i 's/"uartf", "wled", "nd_sd"/"uartf", "wled"/' "$DTSI"
+
+          # ---- 启动 SD 控制器（soc dtsi 里 status = "disabled"）----
+          # sdhci_pins / pinctrl-0 / pinctrl-1 在 mt7620a.dtsi 里已定义并绑定，
+          # 无需重复添加；重复添加反而会造成同名节点冲突。
+          python3 - <<'PY'
+          import os
+          p = "target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dts"
+          s = open(p).read()
+          variant = "${{ matrix.variant }}"
+          extra = "\tbroken-cd;\n" if variant == "B" else ""
+          block = "\n&sdhci {\n\tstatus = \"okay\";\n" + extra + "};\n"
+          if "&sdhci" not in s:
+              open(p, "a").write(block)
+              print("appended &sdhci block, variant =", variant)
+          else:
+              print("&sdhci already present, skip append")
+          PY
+
+          # ---- 编译前硬断言：确保补丁真的生效 ----
+          if grep -q '"nd_sd"' "$DTSI"; then
+            echo "!! FAIL: nd_sd 仍在 state_default（上游 dtsi 格式可能已变，需人工检查）"
+            exit 1
           fi
+          grep -q 'groups = "uartf", "wled"' "$DTSI" || { echo "!! FAIL: state_default groups 未按预期改写"; exit 1; }
+          grep -q 'sdhci_pins:' "$SOC" || { echo "!! FAIL: soc dtsi 缺少 sdhci_pins 节点"; exit 1; }
+          grep -q 'pinctrl-0 = <&sdhci_pins>' "$SOC" || { echo "!! FAIL: sdhci 未绑定 sdhci_pins"; exit 1; }
+          grep -q 'status = "okay"' "$DTS" || { echo "!! FAIL: sdhci 未启用"; exit 1; }
+          if [ "${{ matrix.variant }}" = "B" ]; then
+            grep -q 'broken-cd' "$DTS" || { echo "!! FAIL: 变体 B 缺少 broken-cd"; exit 1; }
+          fi
+
+          echo "===== 修复后的 state_default (变体 ${{ matrix.variant }}) ====="
+          grep -n -A5 '&state_default' "$DTSI"
+          echo "===== 追加的 &sdhci 块 ====="
+          tail -7 "$DTS"
+          echo "===== soc dtsi 中的 sdhci_pins 定义 ====="
+          grep -n -A5 'sdhci_pins:' "$SOC"
 
       - name: Update & install feeds (含短信插件第三方源)
         run: |
           cd openwrt
-          # 官方 feeds
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          # 短信插件（4IceG，用户当前固件里的 luci-app-sms-tool-js 就来自这里）
           git clone --depth 1 https://github.com/4IceG/luci-app-sms-tool-js.git package/luci-app-sms-tool-js
-          # sms-tool 本体（OpenWrt 23.05+ 已内置，若不在则补 clone）
           if [ ! -d package/network/utils/sms-tool ]; then
             git clone --depth 1 https://github.com/4IceG/sms-tool.git package/sms-tool 2>/dev/null || true
           fi
@@ -76,6 +114,7 @@ jobs:
             openwrt/dl
             openwrt/staging_dir
             openwrt/build_dir
+          # 故意不加 variant：两个 job 共享 RUN #26 的完整缓存，命中后只做增量重编
           key: c2000-4g-${{ env.REPO_BRANCH }}-${{ hashFiles('configs/c2000-4g.seed.config') }}
           restore-keys: |
             c2000-4g-${{ env.REPO_BRANCH }}-
@@ -85,7 +124,6 @@ jobs:
           cd openwrt
           cp ../configs/c2000-4g.seed.config seed.config
           make defconfig
-          # 叠加种子配置
           while IFS= read -r line; do
             case "$line" in
               CONFIG_*=y) echo "$line" >> .config ;;
@@ -98,17 +136,12 @@ jobs:
           echo "===== 关键配置校验（应全部存在） ====="
           grep -E 'CONFIG_TARGET_ramips_mt7620_DEVICE_lenovo_newifi-y1|CONFIG_PACKAGE_(uqmi|luci-proto-qmi|zram-swap|luci-app-filemanager|luci-app-ttyd|luci-app-sms-tool-js|luci-theme-argon|luci)=' .config || true
 
-          # ---- 硬性校验：用 OpenWrt 自身配置系统判断包是否有效 ----
-          # make defconfig 会静默丢弃不存在的 CONFIG_PACKAGE_*（写成 =y 却不在 .config 里）。
-          # 因此逐一比对：seed 声明的包若在最终 .config 中丢失，说明包名无效或依赖冲突，
-          # 立即失败，避免又花 2.5 小时编出一个缺功能的固件。
           echo "===== 校验 seed 包在 defconfig 后是否全部保留 ====="
           MISSING=0
           while IFS= read -r line; do
             case "$line" in
               CONFIG_PACKAGE_*=y)
                 pkg=${line#CONFIG_PACKAGE_}; pkg=${pkg%=y}
-                # 配置符号（非独立包）跳过
                 case "$pkg" in dnsmasq_full_*|*_config) continue;; esac
                 if ! grep -qx "CONFIG_PACKAGE_$pkg=y" .config; then
                   echo "  !! seed 声明的包被 defconfig 丢弃: $pkg (包名无效 / 依赖冲突 / 目标不支持)"
@@ -123,7 +156,6 @@ jobs:
             echo "===== 校验通过：seed 所有包均被 OpenWrt 接受 ====="
           fi
 
-          # 关键功能包做硬校验：缺了任何一个就立即停止，不再浪费 2.5 小时
           echo "===== 关键功能包硬校验 ====="
           FATAL=0
           for pkg in uqmi luci-proto-qmi wwan zram-swap ttyd luci-app-ttyd \
@@ -141,8 +173,6 @@ jobs:
       - name: Pre-download sources (retry, avoid flaky downloads)
         run: |
           cd openwrt
-          # make defconfig 之后才有 .config，此时下载才针对正确的包集
-          # 提前下载所有源码，带重试；mpfr 0.12 秒失败通常是下载源不可达
           make -j$(nproc) download 2>&1 | tee predownload.log
           RC=${PIPESTATUS[0]}
           if [ "$RC" -ne 0 ]; then
@@ -170,10 +200,20 @@ jobs:
           echo "===== 预置文件 ====="
           find files -type f | sort
 
-      - name: Build firmware
+      - name: Build firmware (variant ${{ matrix.variant }})
         run: |
           cd openwrt
-          # V=sc 保留详细编译输出，失败时能直接看到具体错误（不折叠）
+          # 缓存里可能有 RUN #26 的旧 DTB/镜像，强制让 make 重新生成，避免编出旧配置。
+          # 这里必须连 kernel image 产物一起清掉：OpenWrt 会把 dtb append 到 kernel，
+          # 若只删 dtb 而 image stamp 未失效，最终固件可能仍是旧 DTB。
+          touch target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dts \
+                target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dtsi
+          find build_dir -name '*newifi-y1*.dtb' -delete 2>/dev/null || true
+          find build_dir -name '*-kernel.bin' -delete 2>/dev/null || true
+          find build_dir -name '*.dtb' -path '*linux-ramips_mt7620*' -delete 2>/dev/null || true
+          rm -f bin/targets/${{ env.TARGET }}/*.bin
+          echo "===== 清理后残留的 dtb / kernel.bin ====="
+          find build_dir -name '*.dtb' -o -name '*-kernel.bin' 2>/dev/null | head -20 || true
           set -o pipefail
           make -j$(nproc) V=sc 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
@@ -196,20 +236,124 @@ jobs:
             exit 1
           fi
           echo "mtk_sd.ko 已生成:"; echo "$FOUND"
-          # 顺带确认没有误装互斥的主线驱动
           if find build_dir -name 'mtk-sd.ko' 2>/dev/null | grep -q .; then
             echo "!! 警告：同时存在主线 mtk-sd.ko，与 mtk_sd.ko 冲突"
             exit 1
           fi
 
+      - name: Verify DTB patch actually applied
+        run: |
+          cd openwrt
+          echo "===== 反编译最终 DTB，确认引脚修复真的进了固件 ====="
+          # OpenWrt 各版本 dtb 输出位置不同，遍历所有 dtb 找含 mt7620-mmc 的那个
+          FOUND=0
+          for DTB in $(find . -name '*.dtb' -type f 2>/dev/null | sort); do
+            if dtc -I dtb -O dts -o /tmp/cand.dts "$DTB" 2>/dev/null && \
+               grep -q 'mediatek,mt7620-mmc' /tmp/cand.dts; then
+              echo "matched DTB: $DTB"
+              cp /tmp/cand.dts /tmp/final.dts
+              FOUND=1
+              break
+            fi
+          done
+          if [ "$FOUND" -ne 1 ]; then
+            echo "!! 找不到含 mmc@10130000 的 dtb，终止"
+            find . -name '*.dtb' -type f 2>/dev/null | head -30
+            exit 1
+          fi
+          mkdir -p artifacts
+          cp /tmp/final.dts artifacts/final-device-tree-${{ matrix.variant }}.dts
+          echo "===== 反编译后 mmc 节点 ====="
+          grep -n -A24 'mmc@10130000' /tmp/final.dts | head -28
+
+          python3 - <<'PY'
+          import re, sys
+          s = open('/tmp/final.dts').read()
+          variant = "${{ matrix.variant }}"
+
+          def node_block(text, name):
+              """用大括号计数提取节点块，避免嵌套子节点截断。"""
+              idx = text.find(name)
+              if idx < 0:
+                  return None
+              start = text.find('{', idx)
+              if start < 0:
+                  return None
+              depth = 0
+              for i in range(start, len(text)):
+                  if text[i] == '{':
+                      depth += 1
+                  elif text[i] == '}':
+                      depth -= 1
+                      if depth == 0:
+                          return text[start:i + 1]
+              return None
+
+          def block_containing(text, needle):
+              """从 needle 位置向前回溯到最近的节点起始 '{'，再做大括号计数。"""
+              idx = text.find(needle)
+              if idx < 0:
+                  return None
+              start = text.rfind('{', 0, idx)
+              if start < 0:
+                  return None
+              depth = 0
+              for i in range(start, len(text)):
+                  if text[i] == '{':
+                      depth += 1
+                  elif text[i] == '}':
+                      depth -= 1
+                      if depth == 0:
+                          return text[start:i + 1]
+              return None
+
+          # 1) state_default 的 gpio 组必须已移除 nd_sd
+          #    （注意：nd_sd 仍会合法地出现在 sdhci_pins 里，所以不能全局 grep）
+          bad = [l.strip() for l in s.splitlines()
+                 if 'groups' in l and 'uartf' in l and 'nd_sd' in l]
+          if bad:
+              print("!! FAIL: state_default 仍占用 nd_sd:", bad); sys.exit(1)
+          good = [l.strip() for l in s.splitlines()
+                  if 'groups' in l and 'uartf' in l and 'wled' in l]
+          if not good:
+              print("!! FAIL: 找不到修复后的 state_default groups 行"); sys.exit(1)
+          print("OK: state_default groups =", good)
+          if not [l for l in s.splitlines() if 'groups = "nd_sd"' in l]:
+              print("!! FAIL: sdhci_pins 的 nd_sd 组丢失（SD 引脚反而没了）"); sys.exit(1)
+          print("OK: sdhci_pins 仍绑定 nd_sd 组")
+
+          # 2) mmc@10130000 节点
+          mmc = node_block(s, 'mmc@10130000') or \
+                block_containing(s, 'mediatek,mt7620-mmc')
+          if not mmc:
+              print("!! FAIL: 找不到 mmc@10130000 / compatible 节点"); sys.exit(1)
+          if 'status = "okay"' not in mmc:
+              print("!! FAIL: sdhci 状态不是 okay"); sys.exit(1)
+          print("OK: mmc@10130000 status = okay")
+          if 'pinctrl-0' not in mmc:
+              print("!! FAIL: sdhci 未绑定 pinctrl-0"); sys.exit(1)
+          print("OK: sdhci 已绑定 pinctrl-0")
+
+          has_bcd = 'broken-cd' in mmc
+          if variant == 'B' and not has_bcd:
+              print("!! FAIL: 变体 B 应有 broken-cd"); sys.exit(1)
+          if variant == 'A' and has_bcd:
+              print("!! FAIL: 变体 A 不应有 broken-cd"); sys.exit(1)
+          print("OK: broken-cd =", has_bcd, "(variant %s)" % variant)
+          PY
+
       - name: Collect firmware
         run: |
           mkdir -p artifacts
-          find openwrt/bin/targets/${{ env.TARGET }} -type f \( \
-            -name '*squashfs-sysupgrade.bin' -o \
-            -name '*squashfs-factory.bin' -o \
-            -name '*rootfs.tar.gz' \) \
-            -exec cp {} artifacts/ \;
+          BIN=$(find openwrt/bin/targets/${{ env.TARGET }} -type f -name '*squashfs-sysupgrade.bin' | head -1)
+          if [ -z "$BIN" ]; then echo "!! 未找到 sysupgrade.bin"; exit 1; fi
+          if [ "${{ matrix.variant }}" = "A" ]; then
+            OUT="C2000-4G-SDfix-variantA-sysupgrade.bin"
+          else
+            OUT="C2000-4G-SDfix-variantB-broken-cd-sysupgrade.bin"
+          fi
+          cp "$BIN" "artifacts/$OUT"
+          echo "collected: $OUT from $BIN"
           ls -lh artifacts/
           echo "===== SHA256 ====="
           sha256sum artifacts/* > artifacts/SHA256SUMS
@@ -218,6 +362,6 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: immortalwrt-c2000-4g-${{ github.run_number }}
+          name: immortalwrt-c2000-4g-${{ github.run_number }}-${{ matrix.variant }}
           path: artifacts/*
           retention-days: 30
