@@ -34,6 +34,25 @@ jobs:
           cd openwrt
           echo "SRC_DIR=$(pwd)" >> $GITHUB_ENV
 
+      - name: Enable SD card (MT7620 MMC / sdhci)
+        run: |
+          cd openwrt
+          # C2000 的 SD 槽走 MT7620 板载 MMC 控制器 (mmc@10130000)，
+          # 主线 y1 DTS 里该节点是 disabled。追加 &sdhci 引用将其启用。
+          DTS=target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dts
+          if grep -q '&sdhci' "$DTS"; then
+            echo "sdhci already enabled in $DTS"
+          else
+            cat >> "$DTS" <<'EOF'
+
+          &sdhci {
+          	status = "okay";
+          };
+          EOF
+            echo "===== enabled sdhci in $DTS ====="
+            tail -6 "$DTS"
+          fi
+
       - name: Update & install feeds (含短信插件第三方源)
         run: |
           cd openwrt
@@ -109,7 +128,8 @@ jobs:
           FATAL=0
           for pkg in uqmi luci-proto-qmi wwan zram-swap ttyd luci-app-ttyd \
                      luci-app-filemanager luci-theme-argon luci-app-sms-tool-js \
-                     sms-tool block-mount kmod-usb-net-qmi-wwan wpad-openssl; do
+                     sms-tool block-mount kmod-usb-net-qmi-wwan wpad-openssl \
+                     kmod-mmc kmod-mmc-mtk; do
             if ! grep -qx "CONFIG_PACKAGE_$pkg=y" .config; then
               echo "  !! 关键包缺失: $pkg —— 终止编译"
               FATAL=1
