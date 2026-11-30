@@ -14,7 +14,7 @@
 
 - ✅ 基础硬件全部驱动（WiFi 双频、LAN/WAN）
 - ✅ 4G 插卡自动识别拨号（QMI，APN `3gnet`，IPv4+IPv6 双栈）
-- ✅ 挂载点（block-mount）+ SD 卡槽支持
+- ✅ 挂载点（block-mount）+ SD 卡槽支持（MT7620 板载 MMC 控制器）
 - ✅ TTYD 网页终端
 - ✅ FileManager 文件管理
 - ✅ Argon 主题（中文）
@@ -97,6 +97,26 @@ Y1 固件 DTS 里 `mediatek,portmap = "llllw"`（4LAN+1WAN），但 C2000 只有
 > 25.12 镜像未打包 `swconfig` 命令，UCI 里的 `switch_vlan` 在运行时不生效，
 > 真正起作用的是 `br-lan` 与 `wan` 各自绑定的 VLAN 子接口。
 > 已验证：WAN 拿到上级 `192.168.100.188/24`，LAN 电脑拿到 `192.168.5.120`。
+
+## ⚠️ SD 卡（关键，需重编固件才生效）
+
+**排查结论**：C2000 的 SD 槽走 MT7620 板载 MMC 控制器（`mmc@10130000`），
+不是 USB 读卡器。此前固件读不到卡的原因有两个：
+
+1. 内核没装 MMC 驱动 — seed 已加 `kmod-mmc` + `kmod-mmc-mtk`（MediaTek SD/MMC 专用驱动）
+2. 设备树里 `mmc@10130000` 节点是 `status = "disabled"` — workflow 新增
+   `Enable SD card (MT7620 MMC / sdhci)` 步骤，clone 源码后追加 `&sdhci { status = "okay"; };`
+   到 `mt7620a_lenovo_newifi-y1.dts`
+
+`sdhci_pins` 用 `nd_sd` pin 组，与 SPI Flash（spi 组）不冲突，安全。
+
+刷入新固件后验证：
+```bash
+ls /dev/mmcblk*          # 应出现 mmcblk0 / mmcblk0p1
+dmesg | grep -i mmc      # 应看到卡识别信息
+cat /proc/partitions     # 应列出 mmcblk0
+```
+然后在 LuCI「系统 → 挂载点」里启用挂载，FileManager 即可访问。
 
 ## 相关链接
 
