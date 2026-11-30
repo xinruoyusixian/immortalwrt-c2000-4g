@@ -77,18 +77,26 @@ ip -6 route | grep default         # 应 via wwan0
 
 LuCI 里确认：4G 接口已连接、短信插件可用、TTYD/FileManager 正常、Argon 主题生效。
 
-## ⚠️ 端口映射（重要）
+## ⚠️ 端口映射（关键，已按实机修正）
 
 Y1 固件 DTS 里 `mediatek,portmap = "llllw"`（4LAN+1WAN），但 C2000 只有 1LAN+1WAN，
-物理端口与固件编号不一致。当前 `files/etc/config/network` 里的 VLAN ports 需要按实机插拔确认：
+**物理端口与固件 VLAN 编号是反的**：
 
-```bash
-# 在路由器上，一次只插一根网线，看哪个 Port 变 link:up
-swconfig dev switch0 show | grep -E 'Port [0-9]|link:'
-# 然后修改 files/etc/config/network 里 VLAN1/VLAN2 的 ports，重新编译
-```
+| 物理口 | 内核端口 | VLAN 子接口 | 用途 |
+|---|---|---|---|
+| LAN 口（接电脑） | port 4 | `eth0.2` | LAN，发 192.168.5.x |
+| WAN 口（接上级） | port 0 | `eth0.1` | WAN，DHCP 从上级拿 IP |
 
-已知：Port 0 = LAN（接电脑拿到 192.168.5.173），Port 4 = 固件认定的 WAN（实测 down）。
+默认固件把 `eth0.1` 当 LAN、`eth0.2` 当 WAN，正好反了 → 电脑插 LAN 口拿不到 IP。
+
+**修正方式（已写入 `files/etc/config/network`）**：
+- `br-lan` 只含 `eth0.2`（物理 LAN 口）
+- `wan`/`wan6` 用 `eth0.1`（物理 WAN 口），DHCP 从上级拿 IP
+- 4G QMI 作为备用上行
+
+> 25.12 镜像未打包 `swconfig` 命令，UCI 里的 `switch_vlan` 在运行时不生效，
+> 真正起作用的是 `br-lan` 与 `wan` 各自绑定的 VLAN 子接口。
+> 已验证：WAN 拿到上级 `192.168.100.188/24`，LAN 电脑拿到 `192.168.5.120`。
 
 ## 相关链接
 
