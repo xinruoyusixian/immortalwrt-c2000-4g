@@ -1,0 +1,15 @@
+
+config sms_tool_js
+	# SLM750 的 AT/短信口是 ttyUSB2（ttyUSB0=Diag, ttyUSB1=Modem, ttyUSB2=AT, ttyUSB3=NMEA）
+	option readport '/dev/ttyUSB2'
+	option sendport '/dev/ttyUSB2'
+	option atport '/dev/ttyUSB2'
+	option storage 'SM'
+	option mergesms '0'
+	option pnumber '86'
+	option prefix '1'
+	option lednotify '0'
+	option ussd '0'
+	option pdu '0'
+	option sendingroup '0'
+	option information '1'
