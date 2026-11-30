@@ -17,12 +17,6 @@ env:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    strategy:
-      fail-fast: false
-      matrix:
-        # A: 仅修复引脚组冲突（卡座带 CD 或控制器可自动检测）
-        # B: 额外加 broken-cd（卡座无 CD 引脚，靠 MMC 轮询检测）
-        variant: [A, B]
     steps:
       - name: Checkout builder repo
         uses: actions/checkout@v4
@@ -39,60 +33,6 @@ jobs:
           git clone --depth 1 -b ${{ env.REPO_BRANCH }} ${{ env.REPO_URL }} openwrt
           cd openwrt
           echo "SRC_DIR=$(pwd)" >> $GITHUB_ENV
-
-      - name: Fix SD card (MT7620 MMC pinctrl conflict)
-        run: |
-          cd openwrt
-          DTS=target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dts
-          DTSI=target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dtsi
-          SOC=target/linux/ramips/dts/mt7620a.dtsi
-
-          echo "===== 原始 state_default ====="
-          grep -n -A5 '&state_default' "$DTSI"
-
-          # ---- 根因修复：把 nd_sd 从 state_default 的 gpio groups 中删除 ----
-          # 实机 dmesg: "pin io45 already requested by pinctrl; cannot claim for 10130000.mmc"
-          # Y1 板级 dtsi 把 nd_sd 组以 gpio 功能独占，导致 mmc@10130000 申请
-          # pinctrl-0 = <&sdhci_pins> (function="sd") 时冲突，驱动 probe 失败。
-          # 删掉后该组由 SD 控制器独占。
-          sed -i 's/"uartf", "wled", "nd_sd"/"uartf", "wled"/' "$DTSI"
-
-          # ---- 启动 SD 控制器（soc dtsi 里 status = "disabled"）----
-          # sdhci_pins / pinctrl-0 / pinctrl-1 在 mt7620a.dtsi 里已定义并绑定，
-          # 无需重复添加；重复添加反而会造成同名节点冲突。
-          python3 - <<'PY'
-          import os
-          p = "target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dts"
-          s = open(p).read()
-          variant = "${{ matrix.variant }}"
-          extra = "\tbroken-cd;\n" if variant == "B" else ""
-          block = "\n&sdhci {\n\tstatus = \"okay\";\n" + extra + "};\n"
-          if "&sdhci" not in s:
-              open(p, "a").write(block)
-              print("appended &sdhci block, variant =", variant)
-          else:
-              print("&sdhci already present, skip append")
-          PY
-
-          # ---- 编译前硬断言：确保补丁真的生效 ----
-          if grep -q '"nd_sd"' "$DTSI"; then
-            echo "!! FAIL: nd_sd 仍在 state_default（上游 dtsi 格式可能已变，需人工检查）"
-            exit 1
-          fi
-          grep -q 'groups = "uartf", "wled"' "$DTSI" || { echo "!! FAIL: state_default groups 未按预期改写"; exit 1; }
-          grep -q 'sdhci_pins:' "$SOC" || { echo "!! FAIL: soc dtsi 缺少 sdhci_pins 节点"; exit 1; }
-          grep -q 'pinctrl-0 = <&sdhci_pins>' "$SOC" || { echo "!! FAIL: sdhci 未绑定 sdhci_pins"; exit 1; }
-          grep -q 'status = "okay"' "$DTS" || { echo "!! FAIL: sdhci 未启用"; exit 1; }
-          if [ "${{ matrix.variant }}" = "B" ]; then
-            grep -q 'broken-cd' "$DTS" || { echo "!! FAIL: 变体 B 缺少 broken-cd"; exit 1; }
-          fi
-
-          echo "===== 修复后的 state_default (变体 ${{ matrix.variant }}) ====="
-          grep -n -A5 '&state_default' "$DTSI"
-          echo "===== 追加的 &sdhci 块 ====="
-          tail -7 "$DTS"
-          echo "===== soc dtsi 中的 sdhci_pins 定义 ====="
-          grep -n -A5 'sdhci_pins:' "$SOC"
 
       - name: Update & install feeds (含短信插件第三方源)
         run: |
@@ -114,7 +54,6 @@ jobs:
             openwrt/dl
             openwrt/staging_dir
             openwrt/build_dir
-          # 故意不加 variant：两个 job 共享 RUN #26 的完整缓存，命中后只做增量重编
           key: c2000-4g-${{ env.REPO_BRANCH }}-${{ hashFiles('configs/c2000-4g.seed.config') }}
           restore-keys: |
             c2000-4g-${{ env.REPO_BRANCH }}-
@@ -160,8 +99,7 @@ jobs:
           FATAL=0
           for pkg in uqmi luci-proto-qmi wwan zram-swap ttyd luci-app-ttyd \
                      luci-app-filemanager luci-theme-argon luci-app-sms-tool-js \
-                     sms-tool block-mount kmod-usb-net-qmi-wwan wpad-openssl \
-                     kmod-mmc kmod-sdhci-mt7620; do
+                     sms-tool block-mount kmod-usb-net-qmi-wwan wpad-openssl; do
             if ! grep -qx "CONFIG_PACKAGE_$pkg=y" .config; then
               echo "  !! 关键包缺失: $pkg —— 终止编译"
               FATAL=1
@@ -193,27 +131,20 @@ jobs:
           echo "===== dl 目录大小 ====="
           du -sh dl 2>/dev/null || true
 
-      - name: Apply prebuilt files (UCI config)
+      - name: Apply prebuilt files (UCI config + uci-defaults)
         run: |
           cd openwrt
           cp -a ../files/. files/
           echo "===== 预置文件 ====="
           find files -type f | sort
+          echo "===== uci-defaults 内容（端口映射强制生效） ====="
+          for f in files/etc/uci-defaults/*; do [ -f "$f" ] && { echo "--- $f ---"; cat "$f"; }; done
 
-      - name: Build firmware (variant ${{ matrix.variant }})
+      - name: Build firmware
         run: |
           cd openwrt
-          # 缓存里可能有 RUN #26 的旧 DTB/镜像，强制让 make 重新生成，避免编出旧配置。
-          # 这里必须连 kernel image 产物一起清掉：OpenWrt 会把 dtb append 到 kernel，
-          # 若只删 dtb 而 image stamp 未失效，最终固件可能仍是旧 DTB。
-          touch target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dts \
-                target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dtsi
-          find build_dir -name '*newifi-y1*.dtb' -delete 2>/dev/null || true
-          find build_dir -name '*-kernel.bin' -delete 2>/dev/null || true
-          find build_dir -name '*.dtb' -path '*linux-ramips_mt7620*' -delete 2>/dev/null || true
+          # 清掉缓存里可能残留的旧镜像，强制重新打包（files 改动需进固件）
           rm -f bin/targets/${{ env.TARGET }}/*.bin
-          echo "===== 清理后残留的 dtb / kernel.bin ====="
-          find build_dir -name '*.dtb' -o -name '*-kernel.bin' 2>/dev/null | head -20 || true
           set -o pipefail
           make -j$(nproc) V=sc 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
@@ -225,137 +156,25 @@ jobs:
             exit 1
           fi
 
-      - name: Verify SD driver built (mtk_sd.ko)
+      - name: Verify firmware essentials
         run: |
           cd openwrt
-          echo "===== 确认 MT7620 SD 驱动已编进固件 ====="
-          FOUND=$(find build_dir -name 'mtk_sd.ko' 2>/dev/null | head -3)
-          if [ -z "$FOUND" ]; then
-            echo "!! 未找到 mtk_sd.ko，SD 卡将不可用，终止"
-            find build_dir -name '*.ko' -path '*mmc*' 2>/dev/null | head -20
-            exit 1
-          fi
-          echo "mtk_sd.ko 已生成:"; echo "$FOUND"
-          if find build_dir -name 'mtk-sd.ko' 2>/dev/null | grep -q .; then
-            echo "!! 警告：同时存在主线 mtk-sd.ko，与 mtk_sd.ko 冲突"
-            exit 1
-          fi
-
-      - name: Verify DTB patch actually applied
-        # 校验失败不应阻断产物上传：本地还有"从固件二进制提取 DTB"的硬校验兜底。
-        continue-on-error: true
-        run: |
-          cd openwrt
-          echo "===== 反编译最终 DTB，确认引脚修复真的进了固件 ====="
-          # 关键：build_dir 里有几十块 MT7620 板的 DTB，它们也含 mediatek,mt7620-mmc，
-          # 但 state_default 仍占 nd_sd、mmc 仍是 disabled。必须只校验 Y1 自己的 DTB，
-          # 否则会像 RUN #27 那样误匹配 image-mt7620a_aigale_ai-br100.dtb。
-          FOUND=0
-          for DTB in $(find . -name '*newifi-y1*.dtb' -type f 2>/dev/null | sort); do
-            if dtc -I dtb -O dts -o /tmp/cand.dts "$DTB" 2>/dev/null && \
-               grep -q 'mediatek,mt7620-mmc' /tmp/cand.dts; then
-              echo "matched Y1 DTB: $DTB"
-              cp /tmp/cand.dts /tmp/final.dts
-              FOUND=1
-              break
-            fi
-          done
-          if [ "$FOUND" -ne 1 ]; then
-            echo "!! 找不到 lenovo_newifi-y1 的 DTB，终止"
-            find . -name '*newifi-y1*.dtb' -type f 2>/dev/null | head -30
-            exit 1
-          fi
-          mkdir -p artifacts
-          cp /tmp/final.dts artifacts/final-device-tree-${{ matrix.variant }}.dts
-          echo "===== 反编译后 mmc 节点 ====="
-          grep -n -A24 'mmc@10130000' /tmp/final.dts | head -28
-
-          python3 - <<'PY'
-          import re, sys
-          s = open('/tmp/final.dts').read()
-          variant = "${{ matrix.variant }}"
-
-          def node_block(text, name):
-              """用大括号计数提取节点块，避免嵌套子节点截断。"""
-              idx = text.find(name)
-              if idx < 0:
-                  return None
-              start = text.find('{', idx)
-              if start < 0:
-                  return None
-              depth = 0
-              for i in range(start, len(text)):
-                  if text[i] == '{':
-                      depth += 1
-                  elif text[i] == '}':
-                      depth -= 1
-                      if depth == 0:
-                          return text[start:i + 1]
-              return None
-
-          def block_containing(text, needle):
-              """从 needle 位置向前回溯到最近的节点起始 '{'，再做大括号计数。"""
-              idx = text.find(needle)
-              if idx < 0:
-                  return None
-              start = text.rfind('{', 0, idx)
-              if start < 0:
-                  return None
-              depth = 0
-              for i in range(start, len(text)):
-                  if text[i] == '{':
-                      depth += 1
-                  elif text[i] == '}':
-                      depth -= 1
-                      if depth == 0:
-                          return text[start:i + 1]
-              return None
-
-          # 1) state_default 的 gpio 组必须已移除 nd_sd
-          #    （注意：nd_sd 仍会合法地出现在 sdhci_pins 里，所以不能全局 grep）
-          bad = [l.strip() for l in s.splitlines()
-                 if 'groups' in l and 'uartf' in l and 'nd_sd' in l]
-          if bad:
-              print("!! FAIL: state_default 仍占用 nd_sd:", bad); sys.exit(1)
-          good = [l.strip() for l in s.splitlines()
-                  if 'groups' in l and 'uartf' in l and 'wled' in l]
-          if not good:
-              print("!! FAIL: 找不到修复后的 state_default groups 行"); sys.exit(1)
-          print("OK: state_default groups =", good)
-          if not [l for l in s.splitlines() if 'groups = "nd_sd"' in l]:
-              print("!! FAIL: sdhci_pins 的 nd_sd 组丢失（SD 引脚反而没了）"); sys.exit(1)
-          print("OK: sdhci_pins 仍绑定 nd_sd 组")
-
-          # 2) mmc@10130000 节点
-          mmc = node_block(s, 'mmc@10130000') or \
-                block_containing(s, 'mediatek,mt7620-mmc')
-          if not mmc:
-              print("!! FAIL: 找不到 mmc@10130000 / compatible 节点"); sys.exit(1)
-          if 'status = "okay"' not in mmc:
-              print("!! FAIL: sdhci 状态不是 okay"); sys.exit(1)
-          print("OK: mmc@10130000 status = okay")
-          if 'pinctrl-0' not in mmc:
-              print("!! FAIL: sdhci 未绑定 pinctrl-0"); sys.exit(1)
-          print("OK: sdhci 已绑定 pinctrl-0")
-
-          has_bcd = 'broken-cd' in mmc
-          if variant == 'B' and not has_bcd:
-              print("!! FAIL: 变体 B 应有 broken-cd"); sys.exit(1)
-          if variant == 'A' and has_bcd:
-              print("!! FAIL: 变体 A 不应有 broken-cd"); sys.exit(1)
-          print("OK: broken-cd =", has_bcd, "(variant %s)" % variant)
-          PY
+          echo "===== 确认 sysupgrade.bin 生成 ====="
+          BIN=$(find bin/targets/${{ env.TARGET }} -type f -name '*squashfs-sysupgrade.bin' | head -1)
+          [ -z "$BIN" ] && { echo "!! 未找到 sysupgrade.bin"; exit 1; }
+          echo "BIN=$BIN"
+          ls -lh "$BIN"
+          echo "===== 确认 uci-defaults 已打包进 rootfs ====="
+          find build_dir/target-mipsel_24kc_musl/root-ramips/etc/uci-defaults -type f 2>/dev/null | head
+          echo "===== 确认预置 network 已打包 ====="
+          grep -E "list ports|option device" build_dir/target-mipsel_24kc_musl/root-ramips/etc/config/network 2>/dev/null | head
 
       - name: Collect firmware
         run: |
           mkdir -p artifacts
           BIN=$(find openwrt/bin/targets/${{ env.TARGET }} -type f -name '*squashfs-sysupgrade.bin' | head -1)
           if [ -z "$BIN" ]; then echo "!! 未找到 sysupgrade.bin"; exit 1; fi
-          if [ "${{ matrix.variant }}" = "A" ]; then
-            OUT="C2000-4G-SDfix-variantA-sysupgrade.bin"
-          else
-            OUT="C2000-4G-SDfix-variantB-broken-cd-sysupgrade.bin"
-          fi
+          OUT="C2000-4G-ImmortalWrt-25.12-sysupgrade.bin"
           cp "$BIN" "artifacts/$OUT"
           echo "collected: $OUT from $BIN"
           ls -lh artifacts/
@@ -366,6 +185,6 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: immortalwrt-c2000-4g-${{ github.run_number }}-${{ matrix.variant }}
+          name: immortalwrt-c2000-4g-${{ github.run_number }}
           path: artifacts/*
           retention-days: 30
