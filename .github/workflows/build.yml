@@ -129,7 +129,7 @@ jobs:
           for pkg in uqmi luci-proto-qmi wwan zram-swap ttyd luci-app-ttyd \
                      luci-app-filemanager luci-theme-argon luci-app-sms-tool-js \
                      sms-tool block-mount kmod-usb-net-qmi-wwan wpad-openssl \
-                     kmod-mmc kmod-mmc-mtk; do
+                     kmod-mmc kmod-sdhci-mt7620; do
             if ! grep -qx "CONFIG_PACKAGE_$pkg=y" .config; then
               echo "  !! 关键包缺失: $pkg —— 终止编译"
               FATAL=1
@@ -182,6 +182,23 @@ jobs:
             grep -nE "error:|Error [0-9]|failed|No space|Killed|fatal|hash mismatch|Checksum|Cannot|not found" build.log | tail -80 || true
             echo "===== build.log 末尾 60 行 ====="
             tail -60 build.log
+            exit 1
+          fi
+
+      - name: Verify SD driver built (mtk_sd.ko)
+        run: |
+          cd openwrt
+          echo "===== 确认 MT7620 SD 驱动已编进固件 ====="
+          FOUND=$(find build_dir -name 'mtk_sd.ko' 2>/dev/null | head -3)
+          if [ -z "$FOUND" ]; then
+            echo "!! 未找到 mtk_sd.ko，SD 卡将不可用，终止"
+            find build_dir -name '*.ko' -path '*mmc*' 2>/dev/null | head -20
+            exit 1
+          fi
+          echo "mtk_sd.ko 已生成:"; echo "$FOUND"
+          # 顺带确认没有误装互斥的主线驱动
+          if find build_dir -name 'mtk-sd.ko' 2>/dev/null | grep -q .; then
+            echo "!! 警告：同时存在主线 mtk-sd.ko，与 mtk_sd.ko 冲突"
             exit 1
           fi
 
