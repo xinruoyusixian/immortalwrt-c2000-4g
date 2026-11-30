@@ -1,0 +1,76 @@
+#!/bin/sh
+# ============================================================
+# 鲲鹏 C2000 4G 版（Lenovo Y1 DTS）端口映射强制修正
+#
+# 背景：C2000 的物理口布局与 Y1 原生 DTS 定义相反。
+#   物理 LAN 口 = switch port4 = eth0.2  -> 必须进 br-lan
+#   物理 WAN 口 = switch port0/1 = eth0.1 -> 必须是 wan (DHCP client)
+# Y1 原生配置是 br-lan=eth0.1 / wan=eth0.2，会导致插在 LAN 口的电脑拿到 169。
+#
+# 本脚本在固件首次启动时执行，直接覆写 /etc/config/network，
+# 从而纠正 sysupgrade "保留配置" 留下的旧 Y1 配置 —— 根治 169。
+# 只在首次启动执行一次，之后用户手动改的配置不会被覆盖。
+# ============================================================
+
+cat > /etc/config/network <<'EOF'
+
+config interface 'loopback'
+	option device 'lo'
+	option proto 'static'
+	list ipaddr '127.0.0.1/8'
+
+config globals 'globals'
+	option dhcp_default_duid '000475defbc477d9498595709031bfafd79d'
+	option ula_prefix 'fd82:b34:d272::/48'
+	option packet_steering '1'
+
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'eth0.2'
+
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ip6assign '60'
+	list ipaddr '192.168.5.1/24'
+	option multipath 'off'
+
+config device
+	option name 'eth0.1'
+	option macaddr '00:0c:43:76:20:66'
+
+config interface 'wan'
+	option device 'eth0.1'
+	option proto 'dhcp'
+
+config interface 'wan6'
+	option device 'eth0.1'
+	option proto 'dhcpv6'
+
+config switch
+	option name 'switch0'
+	option reset '1'
+	option enable_vlan '1'
+
+config switch_vlan
+	option device 'switch0'
+	option vlan '1'
+	option ports '0 1 6t'
+
+config switch_vlan
+	option device 'switch0'
+	option vlan '2'
+	option ports '4 6t'
+
+config interface '4G'
+	option proto 'qmi'
+	option device '/dev/cdc-wdm0'
+	option apn '3gnet'
+	option auth 'none'
+	option pdptype 'ipv4v6'
+	option multipath 'off'
+
+EOF
+
+exit 0
