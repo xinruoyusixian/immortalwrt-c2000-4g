@@ -12,9 +12,12 @@ config globals 'globals'
 config device
 	option name 'br-lan'
 	option type 'bridge'
-	# C2000 物理 LAN 口 = port4 → eth0.2；物理 WAN 口 = port0 → eth0.1。
-	# DTS portmap="llllw" 使固件 VLAN 编号与物理口相反，故这里按物理口实际映射配置。
-	list ports 'eth0.2'
+	# 以 DTS 原生定义为准（见 /etc/board.json）：
+	#   lan 角色 = switch 端口 0 1 6t → eth0.1
+	#   wan 角色 = switch 端口 4 6t   → eth0.2
+	# 这与旧固件可用配置一致。此前把两者写反，导致物理 LAN 口被当 WAN 用，
+	# 电脑插上网线拿不到 DHCP 地址、一直停在 169.254.x.x。
+	list ports 'eth0.1'
 
 config interface 'lan'
 	option device 'br-lan'
@@ -24,11 +27,11 @@ config interface 'lan'
 	option multipath 'off'
 
 config interface 'wan'
-	option device 'eth0.1'
+	option device 'eth0.2'
 	option proto 'dhcp'
 
 config interface 'wan6'
-	option device 'eth0.1'
+	option device 'eth0.2'
 	option proto 'dhcpv6'
 
 config switch
