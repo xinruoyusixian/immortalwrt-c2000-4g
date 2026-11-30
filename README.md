@@ -100,23 +100,52 @@ Y1 固件 DTS 里 `mediatek,portmap = "llllw"`（4LAN+1WAN），但 C2000 只有
 
 ## ⚠️ SD 卡（关键，需重编固件才生效）
 
-**排查结论**：C2000 的 SD 槽走 MT7620 板载 MMC 控制器（`mmc@10130000`），
-不是 USB 读卡器。此前固件读不到卡的原因有两个：
+**排查结论**：C2000 的 SD 槽走 MT7620 板载 MMC 控制器（`mmc@10130000`，
+`compatible = "mediatek,mt7620-mmc"`），不是 USB 读卡器。先后定位出三层原因，
+每层都必须修好才能读到卡：
 
-1. 内核没装 MMC 驱动 — seed 已加 `kmod-mmc` + `kmod-mmc-mtk`（MediaTek SD/MMC 专用驱动）
-2. 设备树里 `mmc@10130000` 节点是 `status = "disabled"` — workflow 新增
-   `Enable SD card (MT7620 MMC / sdhci)` 步骤，clone 源码后追加 `&sdhci { status = "okay"; };`
-   到 `mt7620a_lenovo_newifi-y1.dts`
+| 层 | 问题 | 修复 |
+|---|---|---|
+| 1 | 内核没装 MMC 驱动 | seed 加 `kmod-mmc` + **`kmod-sdhci-mt7620`**（生成 `mtk_sd.ko`，正好匹配 `mediatek,mt7620-mmc`）。**不要**用 `kmod-mmc-mtk`（主线 `mtk-sd.ko`，of_match 不含该 compatible，永不 probe，且与前者 CONFLICTS 互斥） |
+| 2 | 设备树里 `mmc@10130000` 是 `status = "disabled"` | 追加 `&sdhci { status = "okay"; };` 到 `mt7620a_lenovo_newifi-y1.dts` |
+| 3 | **引脚组被 `state_default` 以 gpio 功能独占** | 从 `mt7620a_lenovo_newifi-y1.dtsi` 的 `&state_default` 中删除 `nd_sd`，让 SD 控制器独占该组 |
 
-`sdhci_pins` 用 `nd_sd` pin 组，与 SPI Flash（spi 组）不冲突，安全。
+第 3 层是最后定位到的根因。实机 dmesg：
+```
+pin io45 already requested by pinctrl; cannot claim for 10130000.mmc
+mtk-msdc 10130000.mmc: Error applying setting
+```
+`/sys/kernel/debug/pinctrl/pinctrl-handles` 显示 `group: nd_sd function: gpio`，
+对应 Y1 板级 dtsi 里的 `groups = "uartf", "wled", "nd_sd"; function = "gpio";`。
+删掉 `nd_sd` 后，`&sdhci` 的 `pinctrl-0 = <&sdhci_pins>`（`function = "sd"`）才能申请成功。
+
+> 注：`mt7620a.dtsi` 里 `sdhci_pins` 节点、`pinctrl-0/1` 绑定、regulator 都已存在，
+> **不需要重复添加**；重复声明反而会造成同名节点冲突。`function` 实际值是 `"sd"`。
+
+### A / B 两个变体
+
+驱动 Kconfig 里 `CONFIG_MTK_MMC_CD_POLL=n`（厂商驱动不做卡检测轮询），
+卡座是否有 CD 引脚未知，因此每次编译同时产出两份固件：
+
+| 变体 | 差异 | 适用 |
+|---|---|---|
+| **A** | 仅修引脚组冲突 | 卡座带 CD 引脚，或控制器可自动检测 |
+| **B** | 额外在 `&sdhci` 加 `broken-cd;` | 卡座无 CD 引脚，靠 MMC 轮询检测 |
+
+**建议先刷 B**（覆盖无 CD 的常见情况）；若 B 无卡检测再试 A。
+两者只有 DTB 不同，其余包与配置完全一致。
 
 刷入新固件后验证：
 ```bash
-ls /dev/mmcblk*          # 应出现 mmcblk0 / mmcblk0p1
-dmesg | grep -i mmc      # 应看到卡识别信息
-cat /proc/partitions     # 应列出 mmcblk0
+ls /dev/mmcblk*                    # 应出现 mmcblk0 / mmcblk0p1
+dmesg | grep -iE 'mmc|sdhci|mtk'  # 不应再有 "already requested by pinctrl"
+cat /proc/partitions               # 应列出 mmcblk0
 ```
 然后在 LuCI「系统 → 挂载点」里启用挂载，FileManager 即可访问。
+
+> 编译流程会在打包前反编译最终 DTB 做硬校验：`state_default` 不得再含 `nd_sd`、
+> `sdhci_pins` 仍须存在、`mmc@10130000` 状态为 `okay`、变体 B 必须含 `broken-cd`，
+> 任一不满足即终止，避免编出仍读不到 SD 的固件。
 
 ## 相关链接
 
