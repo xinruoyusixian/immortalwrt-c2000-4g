@@ -12,7 +12,9 @@ config globals 'globals'
 config device
 	option name 'br-lan'
 	option type 'bridge'
-	list ports 'eth0.1'
+	# C2000 物理 LAN 口 = port4 → eth0.2；物理 WAN 口 = port0 → eth0.1。
+	# DTS portmap="llllw" 使固件 VLAN 编号与物理口相反，故这里按物理口实际映射配置。
+	list ports 'eth0.2'
 
 config interface 'lan'
 	option device 'br-lan'
@@ -21,16 +23,12 @@ config interface 'lan'
 	list ipaddr '192.168.5.1/24'
 	option multipath 'off'
 
-config device
-	option name 'eth0.2'
-	option macaddr '00:0c:43:76:20:66'
-
 config interface 'wan'
-	option device 'eth0.2'
+	option device 'eth0.1'
 	option proto 'dhcp'
 
 config interface 'wan6'
-	option device 'eth0.2'
+	option device 'eth0.1'
 	option proto 'dhcpv6'
 
 config switch
@@ -56,6 +54,6 @@ config interface '4G'
 	option pdptype 'ipv4v6'
 	option multipath 'off'
 
-config interface 'wwan'
-	option proto 'dhcp'
+# 不要加 wwan 接口（proto dhcp 无 device）：它会被 WiFi STA 中继占用，
+# 与 4G 的 wwan0 名字混淆。上行只有 WAN 口和 4G QMI。
 
