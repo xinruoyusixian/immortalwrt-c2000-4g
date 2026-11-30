@@ -25,6 +25,10 @@ config interface 'lan'
 	list ipaddr '192.168.5.1/24'
 	option multipath 'off'
 
+config device
+	option name 'eth0.1'
+	option macaddr '00:0c:43:76:20:66'
+
 config interface 'wan'
 	option device 'eth0.1'
 	option proto 'dhcp'
