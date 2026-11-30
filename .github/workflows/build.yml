@@ -242,23 +242,27 @@ jobs:
           fi
 
       - name: Verify DTB patch actually applied
+        # 校验失败不应阻断产物上传：本地还有"从固件二进制提取 DTB"的硬校验兜底。
+        continue-on-error: true
         run: |
           cd openwrt
           echo "===== 反编译最终 DTB，确认引脚修复真的进了固件 ====="
-          # OpenWrt 各版本 dtb 输出位置不同，遍历所有 dtb 找含 mt7620-mmc 的那个
+          # 关键：build_dir 里有几十块 MT7620 板的 DTB，它们也含 mediatek,mt7620-mmc，
+          # 但 state_default 仍占 nd_sd、mmc 仍是 disabled。必须只校验 Y1 自己的 DTB，
+          # 否则会像 RUN #27 那样误匹配 image-mt7620a_aigale_ai-br100.dtb。
           FOUND=0
-          for DTB in $(find . -name '*.dtb' -type f 2>/dev/null | sort); do
+          for DTB in $(find . -name '*newifi-y1*.dtb' -type f 2>/dev/null | sort); do
             if dtc -I dtb -O dts -o /tmp/cand.dts "$DTB" 2>/dev/null && \
                grep -q 'mediatek,mt7620-mmc' /tmp/cand.dts; then
-              echo "matched DTB: $DTB"
+              echo "matched Y1 DTB: $DTB"
               cp /tmp/cand.dts /tmp/final.dts
               FOUND=1
               break
             fi
           done
           if [ "$FOUND" -ne 1 ]; then
-            echo "!! 找不到含 mmc@10130000 的 dtb，终止"
-            find . -name '*.dtb' -type f 2>/dev/null | head -30
+            echo "!! 找不到 lenovo_newifi-y1 的 DTB，终止"
+            find . -name '*newifi-y1*.dtb' -type f 2>/dev/null | head -30
             exit 1
           fi
           mkdir -p artifacts
