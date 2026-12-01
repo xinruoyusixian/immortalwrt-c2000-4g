@@ -34,6 +34,26 @@ jobs:
           cd openwrt
           echo "SRC_DIR=$(pwd)" >> $GITHUB_ENV
 
+      - name: Apply SD card DTS patch (MT7620 SDIO -> on-board TF slot)
+        run: |
+          cd openwrt
+          DTS="target/linux/ramips/dts/mt7620a_lenovo_newifi-y1.dtsi"
+          echo "===== 应用 SD 卡 DTS 补丁 ====="
+          [ -f "$DTS" ] || { echo "!! DTS 不存在: $DTS"; exit 1; }
+          # 1) 从 state_default 的 gpio 组移除 nd_sd，把引脚还给 SDIO 控制器
+          sed -i 's/groups = "uartf", "wled", "nd_sd";/groups = "uartf", "wled";/' "$DTS"
+          # 2) 启用 &sdhci 节点（status disabled -> okay）
+          if grep -q '&sdhci' "$DTS"; then
+            echo "  &sdhci 引用已存在，跳过追加"
+          else
+            printf '\n/* Enable SDIO controller for on-board TF card slot (MT7620A) */\n&sdhci {\n\tstatus = "okay";\n};\n' >> "$DTS"
+          fi
+          echo "===== 补丁后 state_default ====="
+          grep -n -A3 'state_default' "$DTS" | head -6
+          echo "===== 补丁后 sdhci ====="
+          grep -n -A2 '&sdhci' "$DTS"
+          echo "===== DTS 补丁完成 ====="
+
       - name: Update & install feeds (含短信插件第三方源)
         run: |
           cd openwrt
@@ -99,7 +119,8 @@ jobs:
           FATAL=0
           for pkg in uqmi luci-proto-qmi wwan zram-swap ttyd luci-app-ttyd \
                      luci-app-filemanager luci-theme-argon luci-app-sms-tool-js \
-                     sms-tool block-mount kmod-usb-net-qmi-wwan wpad-openssl; do
+                     sms-tool block-mount kmod-usb-net-qmi-wwan wpad-openssl \
+                     kmod-mmc kmod-mmc-mtk; do
             if ! grep -qx "CONFIG_PACKAGE_$pkg=y" .config; then
               echo "  !! 关键包缺失: $pkg —— 终止编译"
               FATAL=1
@@ -168,6 +189,9 @@ jobs:
           find build_dir/target-mipsel_24kc_musl/root-ramips/etc/uci-defaults -type f 2>/dev/null | head
           echo "===== 确认预置 network 已打包 ====="
           grep -E "list ports|option device" build_dir/target-mipsel_24kc_musl/root-ramips/etc/config/network 2>/dev/null | head
+          echo "===== 确认 SD 卡驱动已打包 (mtk-sd.ko) ====="
+          find build_dir -name 'mtk-sd.ko' 2>/dev/null | head
+          grep -E 'CONFIG_PACKAGE_kmod-mmc(-mtk)?=y' .config || true
 
       - name: Collect firmware
         run: |

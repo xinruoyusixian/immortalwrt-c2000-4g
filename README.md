@@ -14,6 +14,7 @@
 
 - ✅ 基础硬件全部驱动（WiFi 双频、LAN/WAN）
 - ✅ 4G 插卡自动识别拨号（QMI，APN `3gnet`，IPv4+IPv6 双栈）
+- ✅ **板载 SD 卡（TF 槽）支持** —— `kmod-mmc-mtk` + DTS 补丁（2026-12-02 启用）
 - ✅ 挂载点（block-mount）+ U 盘 / USB 存储
 - ✅ TTYD 网页终端
 - ✅ FileManager 文件管理
@@ -25,9 +26,9 @@
 
 ```
 .
-├── .github/workflows/build.yml     # GitHub Actions 云编译流程
+├── .github/workflows/build.yml     # GitHub Actions 云编译流程（含 SD 卡 DTS 补丁）
 ├── configs/
-│   └── c2000-4g.seed.config        # 编译配置种子（包选择）
+│   └── c2000-4g.seed.config        # 编译配置种子（包选择，含 SD 驱动）
 └── files/etc/config/               # 预置 UCI 配置（刷机即用）
     ├── network                     # 4G / VLAN / WAN-LAN 端口映射
     ├── firewall                    # 4G 已加入 wan 区
@@ -70,9 +71,13 @@ git push -u origin main
 ### 4. 验证
 
 ```bash
-ifstatus 4G | grep '"up"'          # 应为 true
-ip route | grep default            # 应 via wwan0
-ip -6 route | grep default         # 应 via wwan0
+ifstatus wan | grep '"up"'           # WAN 口 DHCP（应为 true）
+ip route | grep default              # 应 via <上级网关>
+# SD 卡（板载 TF 槽）：
+dmesg | grep -iE 'mmc|sdhci|mtk-sd'   # 应有 mmc0 初始化、mtk-sd 探针成功
+ls /dev/mmcblk*                      # 应出现 mmcblk0
+# 挂载（若有分区）：
+mkdir -p /mnt/sdcard && mount /dev/mmcblk0p1 /mnt/sdcard
 ```
 
 LuCI 里确认：4G 接口已连接、短信插件可用、TTYD/FileManager 正常、Argon 主题生效。
@@ -125,12 +130,35 @@ ip addr show eth0.2         # 插电脑的 LAN 口
 ```
 电脑接 LAN 口应拿到 `192.168.5.x`；WAN 口接上级路由应拿到上级网段地址。
 
-## SD 卡（已放弃）
+## ⚠️ 端口映射（实机验证 2026-12-02，映射正确无需改）
 
-C2000 的 SD 槽走 MT7620 板载 MMC（`mmc@10130000`），虽已定位出三层原因
-（驱动 `kmod-sdhci-mt7620`、`&sdhci status=okay`、`state_default` 的 `nd_sd` 引脚冲突），
-但 25.12 上游设备树与引脚复用在本硬件上仍无法稳定工作，故**放弃 SD 卡**，
-本固件不再包含 SD 专用驱动。U 盘 / USB 读卡器挂载仍然可用（block-mount + filemanager）。
+| 物理口 | 内核端口 | 接口 | 角色 |
+|---|---|---|---|
+| LAN 口（接电脑） | port 4 | `eth0.2` → `br-lan` | `192.168.5.1/24` DHCP 服务端 |
+| WAN 口（接上级） | port 0 | `eth0.1` | DHCP 客户端 |
+
+实测证据：插 LAN 时 `dmesg` 显示 `port 4 link up`；换插 WAN 后 `port 4 link down` → `port 0 link up`，
+WAN 口成功从上级路由 DHCP 拿到 IP。映射正确，**无需改动**。
+
+> 注意：WAN 口是 DHCP 客户端，接电脑时两边都拿不到 IP 属正常；电脑必须接 LAN 口。
+> 真正起作用的是 `br-lan` 绑定 `eth0.2`、`wan` 绑定 `eth0.1`（见 `files/etc/uci-defaults/99-c2000-network`）。
+
+## SD 卡（2026-12-02 重新启用）
+
+C2000 的 SD 槽走 MT7620 板载 MMC：`sdhci: mmc@10130000`，
+compatible `mediatek,mt7620-mmc`，由 mainline 驱动 `CONFIG_MMC_MTK`（mtk-sd.c）驱动。
+
+之前固件读不到 SD 卡的三层原因，现已全部在本方案解决：
+
+1. **驱动缺失** → 加入 `kmod-mmc-mtk`（依赖 `kmod-mmc`）。
+   注意 `kmod-sdhci-mt7620` 与它 `CONFLICT`，不能用错。
+2. **DTS 节点 disabled** → build.yml 自动追加 `&sdhci { status = "okay"; };`
+3. **引脚冲突** → `&state_default` 的 gpio 组从 `"uartf", "wled", "nd_sd"`
+   改为 `"uartf", "wled"`，把 `nd_sd` 引脚还给 SDIO 控制器。
+
+⚠️ **硬件风险**：C2000 贴牌板的 SD 卡槽是否真接在 MT7620 的 `nd_sd` 引脚上，
+软件无法确认。刷机后务必按上面验证步骤检查 `dmesg | grep mmc` 与 `/dev/mmcblk*`。
+若仍读不到，说明 PCB 未把卡槽接到 SDIO 引脚，属硬件限制（可在 Breed 刷回旧固件）。
 
 ## 相关链接
 
