@@ -1,0 +1,10 @@
+{
+	"admin/network/c2000_4g": {
+		"title": "4G 管理",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "c2000/4g_v12"
+		}
+	}
+}

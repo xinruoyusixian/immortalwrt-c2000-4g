@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+# 4G 开机快速拉起（后台并行，不阻塞其他服务启动）
+# START=19：早于大部分服务，让模块复位与系统启动并行
+
+START=19
+
+start() {
+	/usr/bin/4g_fastboot.sh >/dev/null 2>&1 &
+}
+
+boot() {
+	start
+}

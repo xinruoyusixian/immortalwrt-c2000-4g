@@ -1,0 +1,8 @@
+#!/bin/sh /etc/rc.common
+# 4G 模块开机自愈（SLM750 偶发卡死需 AT+CFUN=1,1 复位）
+START=99
+STOP=10
+
+start() {
+	/usr/bin/4g_selfheal.sh >/dev/null 2>&1 &
+}

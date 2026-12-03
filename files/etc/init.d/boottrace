@@ -1,0 +1,28 @@
+#!/bin/sh /etc/rc.common
+# 启动日志抓取：开机后把前 20 分钟的日志写到 /tmp/boottrace.log
+# 目的：tmpfs，不碰 flash；方便分析开机慢在哪。20 分钟后自动停止。
+# 用法：/etc/init.d/boottrace enable
+
+START=13
+STOP=90
+
+DURATION=1200   # 20 分钟
+LOGFILE=/tmp/boottrace.log
+
+boot() {
+	# 等 logd 就绪，先 dump 已有日志，再 follow 增量
+	( sleep 2
+	  echo "===== BOOTTRACE START $(date) =====" > "$LOGFILE"
+	  logread >> "$LOGFILE" 2>/dev/null
+	  # 用 timeout 限制 20 分钟；没有 timeout 就后台 sleep 后 kill
+	  if command -v timeout >/dev/null 2>&1; then
+		timeout "$DURATION" logread -f >> "$LOGFILE" 2>/dev/null
+	  else
+		logread -f >> "$LOGFILE" 2>/dev/null &
+		lp=$!
+		sleep "$DURATION"
+		kill "$lp" 2>/dev/null
+	  fi
+	  echo "===== BOOTTRACE END $(date) =====" >> "$LOGFILE"
+	) &
+}

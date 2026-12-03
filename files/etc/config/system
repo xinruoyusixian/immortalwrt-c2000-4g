@@ -15,25 +15,43 @@ config timeserver 'ntp'
 	list server 'ntp.ntsc.ac.cn'
 	list server 'cn.ntp.org.cn'
 
+# LED 配置（2026-12-02 实机验证修正）
+# 1) phy 编号与频段相反：phy1-ap0=2.4G，phy0-ap0=5G（不是 wlan0/wlan1）
+# 2) mode 必须是 link（单纯 link tx rx 会随流量闪烁，读 brightness 随机为 0）
+# 3) LAN 灯 port_mask=0x10（端口 5），不是 0x03
 config led 'led_wifi'
 	option name 'WIFI'
 	option sysfs 'blue:wifi'
 	option trigger 'netdev'
-	option mode 'link tx rx'
-	option dev 'wlan1'
+	option mode 'link'
+	option dev 'phy1-ap0'
 
 config led 'led_wifi5g'
 	option name 'WIFI5G'
 	option sysfs 'blue:wifi5g'
 	option trigger 'netdev'
-	option mode 'link tx rx'
-	option dev 'wlan0'
+	option mode 'link'
+	option dev 'phy0-ap0'
 
 config led 'led_lan'
 	option name 'LAN'
 	option sysfs 'blue:lan'
 	option trigger 'switch0'
-	option port_mask '0x03'
+	option port_mask '0x10'
+
+config led 'led_4g'
+	option name '4G'
+	option sysfs 'blue:usb'
+	option trigger 'netdev'
+	option dev 'wwan0'
+	option mode 'link'
+
+config led 'led_internet'
+	option name 'INTERNET'
+	option sysfs 'blue:internet'
+	option trigger 'netdev'
+	option dev 'wwan0'
+	option mode 'link'
 
 config imm_init
 	option lang '1'

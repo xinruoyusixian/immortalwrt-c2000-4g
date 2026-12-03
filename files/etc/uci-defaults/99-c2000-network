@@ -43,6 +43,7 @@ config device
 config interface 'wan'
 	option device 'eth0.1'
 	option proto 'dhcp'
+	option metric '10'
 
 config interface 'wan6'
 	option device 'eth0.1'
@@ -66,9 +67,16 @@ config switch_vlan
 config interface '4G'
 	option proto 'qmi'
 	option device '/dev/cdc-wdm0'
+	# 开机不自动拨号：由 4g_fastboot.sh 复位模块后统一 ifup，避免抢先卡死
+	option auto '0'
 	option apn '3gnet'
 	option auth 'none'
+	# 默认 IPv4/IPv6 双栈；配合 dhcp=0（QMI 直配 IP）实测 ipv4v6 稳定可用
 	option pdptype 'ipv4v6'
+	# 不用 4G_4 DHCP 别名层（udhcpc 二次拿地址会反复 link loss 拖垮 wwan0 掉线重拨）
+	option dhcp '0'
+	option timeout '3'
+	option metric '20'
 	option multipath 'off'
 
 EOF

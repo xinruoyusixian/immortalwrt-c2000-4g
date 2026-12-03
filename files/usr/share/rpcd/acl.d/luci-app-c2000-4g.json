@@ -1,0 +1,25 @@
+{
+	"luci-app-c2000-4g": {
+		"description": "C2000 4G 管理：状态、APN/运营商、主备、锁小区、改串号、模块复位",
+		"read": {
+			"file": {
+				"/usr/bin/4g_ctl.sh status": [ "exec" ],
+				"/usr/bin/4g_ctl.sh info": [ "exec" ]
+			}
+		},
+		"write": {
+			"file": {
+				"/usr/bin/4g_ctl.sh detect": [ "exec" ],
+				"/usr/bin/4g_ctl.sh redial": [ "exec" ],
+				"/usr/bin/4g_ctl.sh reset": [ "exec" ],
+				"/usr/bin/4g_ctl.sh set-apn *": [ "exec" ],
+				"/usr/bin/4g_ctl.sh set-metric *": [ "exec" ],
+				"/usr/bin/4g_ctl.sh set-imei *": [ "exec" ],
+				"/usr/bin/4g_ctl.sh carrier-set *": [ "exec" ],
+				"/usr/bin/4g_ctl.sh celllock *": [ "exec" ],
+				"/usr/bin/4g_ctl.sh led *": [ "exec" ],
+				"/usr/bin/4g_ctl.sh selfheal *": [ "exec" ]
+			}
+		}
+	}
+}

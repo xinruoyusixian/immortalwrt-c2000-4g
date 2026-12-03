@@ -32,6 +32,8 @@ config device
 config interface 'wan'
 	option device 'eth0.1'
 	option proto 'dhcp'
+	# 主备路由：WAN metric 10（主），4G metric 20（备）
+	option metric '10'
 
 config interface 'wan6'
 	option device 'eth0.1'
@@ -55,9 +57,20 @@ config switch_vlan
 config interface '4G'
 	option proto 'qmi'
 	option device '/dev/cdc-wdm0'
+	# 开机不自动拨号：由 4g_fastboot.sh 复位模块后统一 ifup，避免抢先卡死
+	option auto '0'
 	option apn '3gnet'
 	option auth 'none'
+	# 默认 IPv4/IPv6 双栈。旧版配 4G_4 DHCP 别名层时双栈会 "Unable to connect IPv6"
+	# 导致整个接口失败，只能退回 ipv4；改为 dhcp=0（见下）后实测 ipv4v6 拨号成功且稳定，
+	# IPv4/IPv6 都能拿到公网地址，外网 v4/v6 ping 均通。
 	option pdptype 'ipv4v6'
+	# 不用 4G_4 DHCP 别名层：模块已由 --get-current-settings 拿到 IP，再跑 udhcpc
+	# 二次拿地址会导致 4G_4 反复 "link connectivity loss" 拖垮 wwan0（约每 30-90s 掉线重拨，
+	# LuCI 网络页面会报"网络设备不存在"）。dhcp=0 让 QMI 把 IP 直接配到 wwan0，实测稳定。
+	option dhcp '0'
+	option timeout '3'
+	option metric '20'
 	option multipath 'off'
 
 # 不要加 wwan 接口（proto dhcp 无 device）：它会被 WiFi STA 中继占用，

@@ -1,0 +1,21 @@
+#!/bin/sh
+# 首次启动：确保 4G 自愈服务开机自启，并清理历史遗留的重复 rc.d 链接
+# 只在首次启动执行一次（uci-defaults 机制）
+
+# 清掉反复 enable 产生的重复 K 链接（K10 会在关机时误停服务）
+rm -f /etc/rc.d/K104g_selfheal
+
+# 确保自愈服务启用（START=99）
+if [ -x /etc/init.d/4g_selfheal ]; then
+    /etc/init.d/4g_selfheal enable 2>/dev/null
+fi
+
+# 补丁标记：确认 qmi.sh 已应用 SIM 断电循环修复
+# （本固件 files/lib/netifd/proto/qmi.sh 已内置补丁，这里只做日志）
+if grep -q 'C2000-PATCH-SIM-STATE' /lib/netifd/proto/qmi.sh 2>/dev/null; then
+    logger -t c2000-init "qmi.sh SIM power-cycle fix present"
+else
+    logger -t c2000-init "WARNING: qmi.sh patch missing"
+fi
+
+exit 0

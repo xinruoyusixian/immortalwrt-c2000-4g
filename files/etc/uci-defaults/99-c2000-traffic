@@ -1,0 +1,19 @@
+#!/bin/sh
+# 首次启动：注册流量统计定时任务（每 5 分钟滚动一次内存态）
+# 【关键】traffic-tick 同日只写 /tmp（tmpfs，零 flash 磨损），
+#         仅跨天时 append 一行到 /etc/c2000_traffic.log（一天一次）。
+# 用追加方式，不覆盖系统自带的 root crontab。
+
+CRON=/etc/crontabs/root
+LINE='*/5 * * * * /usr/bin/4g_ctl.sh traffic-tick >/dev/null 2>&1'
+
+mkdir -p /etc/crontabs
+[ -f "$CRON" ] || : > "$CRON"
+if ! grep -q '4g_ctl.sh traffic-tick' "$CRON" 2>/dev/null; then
+	echo "$LINE" >> "$CRON"
+fi
+
+/etc/init.d/cron enable >/dev/null 2>&1
+/etc/init.d/cron restart >/dev/null 2>&1
+
+exit 0

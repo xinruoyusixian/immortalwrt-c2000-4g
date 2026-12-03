@@ -13,14 +13,17 @@
 ## 功能特性
 
 - ✅ 基础硬件全部驱动（WiFi 双频、LAN/WAN）
-- ✅ 4G 插卡自动识别拨号（QMI，APN `3gnet`，IPv4+IPv6 双栈）
+- ✅ 4G 插卡自动识别拨号（QMI，APN 自动识别三大运营商，IPv4+IPv6 双栈）
 - ✅ **板载 SD 卡（TF 槽）支持** —— `kmod-mmc-mtk` + DTS 补丁（2026-12-02 启用）
 - ✅ 挂载点（block-mount）+ U 盘 / USB 存储
 - ✅ TTYD 网页终端
 - ✅ FileManager 文件管理
 - ✅ Argon 主题（中文）
-- ✅ 短信收发（sms-tool-js）
 - ✅ ZRAM 内存压缩
+- ✅ 4G 开机快速拉起（检测到 SIM 才启动，无卡跳过）
+- ✅ 4G 自愈（AT+QMI 双通道健康检查，异常自动 CFUN 复位）
+- ✅ 流量统计（按天/月查看，跨天有流量才落盘，最多保留半年）
+- ✅ LuCI 4G 控制台（FengSui 风格，信号/锁频/锁小区/改 IMEI/主备出口）
 
 ## 目录结构
 
@@ -41,17 +44,12 @@
 
 ### 1. 创建仓库并推送
 
-本仓库内容由 WorkBuddy 生成在本地 `c2000-4g-builder/` 目录。首次使用：
+本地改好预置文件（`files/`、`configs/`）后直接推送即可触发云编译：
 
 ```bash
-# 在 GitHub 网页新建一个空仓库（例如 immortalwrt-c2000-4g），然后：
-cd c2000-4g-builder
-git init
 git add .
-git commit -m "Initial C2000 4G firmware builder"
-git branch -M main
-git remote add origin https://github.com/<你的账号>/immortalwrt-c2000-4g.git
-git push -u origin main
+git commit -m "describe your change"
+git push origin main
 ```
 
 ### 2. 触发编译
@@ -80,7 +78,8 @@ ls /dev/mmcblk*                      # 应出现 mmcblk0
 mkdir -p /mnt/sdcard && mount /dev/mmcblk0p1 /mnt/sdcard
 ```
 
-LuCI 里确认：4G 接口已连接、短信插件可用、TTYD/FileManager 正常、Argon 主题生效。
+LuCI 里确认：4G 接口已连接（IPv4+IPv6）、TTYD/FileManager 正常、Argon 主题生效、
+流量统计与 4G 控制台（网络 → 4G 控制台）正常。
 
 ## ⚠️ 端口映射（关键，已按实机修正）
 
